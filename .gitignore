@@ -1,0 +1,4 @@
+# Session logs hold numeric recordings of a person's eyes and head pose. Keep them local.
+data/
+__pycache__/
+.DS_Store

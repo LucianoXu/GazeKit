@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>GazeKit Demo</title>
+<style>
+  :root { --bg: #0e1116; --fg: #e8eaed; --dim: #9aa3ad; --card: #181d25; --line: #2a313c; --accent: #4cc9f0; --warn: #ffb703; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overflow: hidden;
+    font: 15px/1.6 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; }
+  #view { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+  #preview { position: fixed; right: 16px; bottom: 16px; width: 240px; height: 135px; border-radius: 8px;
+    border: 1px solid var(--line); background: #000; }
+  .card { position: fixed; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 22px 26px;
+    box-sizing: border-box; }
+  #panel { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(600px, 92vw); }
+  #result { left: 50%; bottom: 3%; transform: translateX(-50%); width: min(600px, 92vw); padding: 16px 24px; }
+  h1 { font-size: 20px; margin: 0 0 10px; }
+  ol { margin: 0 0 14px; padding-left: 20px; color: var(--dim); }
+  ol b { color: var(--fg); font-weight: 600; }
+  .row { display: flex; gap: 12px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+  label { color: var(--dim); }
+  input { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px;
+    width: 72px; font: inherit; }
+  button { background: var(--accent); color: #04222c; border: 0; border-radius: 8px; padding: 9px 20px; font: inherit;
+    font-weight: 600; cursor: pointer; }
+  button:disabled { background: var(--line); color: var(--dim); cursor: default; }
+  #status { color: var(--dim); min-height: 1.6em; }
+  #status.warn { color: var(--warn); }
+  table { border-collapse: collapse; width: 100%; }
+  td { padding: 2px 0; }
+  td:first-child { color: var(--dim); width: 10.5em; }
+  td.big { font-size: 19px; font-weight: 600; }
+  #hud { position: fixed; left: 14px; top: 10px; color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+  #keys { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); color: var(--dim); font-size: 13px;
+    white-space: nowrap; }
+  #toast { position: fixed; left: 14px; bottom: 44px; background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 8px 14px; font-size: 13px; }
+  code { color: var(--fg); font: 13px ui-monospace, Menlo, monospace; }
+  kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; color: var(--fg); font: inherit; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<canvas id="preview" width="480" height="270"></canvas>
+
+<div id="panel" class="card">
+  <h1>GazeKit Demo · 摄像头眼动追踪</h1>
+  <ol>
+    <li>把这个窗口放在 <b>MacBook 内置屏幕</b>上（摄像头所在的那块屏）。</li>
+    <li>脸正对屏幕，距离 50–65 cm，光线从正面来，不要背光。</li>
+    <li>开始后进入全屏：<b>眼睛跟随沿轨道移动的红点</b>（约 30 秒）→ 盯住中央红点<b>小幅转头</b>（约 7 秒）→ 12 个验证点。每一步开始前会全屏显示说明，按空格后说明消失；按 <kbd>Esc</kbd> 取消。</li>
+    <li>之后换了坐姿、距离或屏幕角度：按 <kbd>T</kbd> 重测误差，按 <kbd>A</kbd> 在新姿势下追加 5 个校准点。</li>
+    <li>每次校准和验证的数值数据（特征、头部姿态、目标点，不含图像）会自动存到项目的 <code>data/</code> 目录。</li>
+  </ol>
+  <div class="row">
+    <label for="diag">屏幕对角线（英寸）</label><input id="diag" type="number" step="0.1" min="10" max="40" value="16.2">
+    <label for="dist">观看距离（cm，可留空）</label><input id="dist" type="number" step="1" min="20" max="150">
+  </div>
+  <div class="row"><span id="status">正在加载模型…</span></div>
+  <div class="row"><button id="start" disabled>开始校准（空格）</button></div>
+</div>
+
+<div id="result" class="card" hidden>
+  <table>
+    <tr><td>平均误差</td><td class="big" id="r-acc"></td></tr>
+    <tr><td>水平 / 垂直</td><td id="r-hv"></td></tr>
+    <tr><td>抖动（RMS）</td><td id="r-prec"></td></tr>
+    <tr><td>观看距离</td><td id="r-dist"></td></tr>
+    <tr><td>留一点交叉验证</td><td id="r-cv"></td></tr>
+  </table>
+  <div class="row" style="margin-bottom:0"><span><kbd>空格</kbd> 进入实时模式</span><span><kbd>C</kbd> 重新校准</span>
+    <span style="color:var(--dim)">十字 = 目标，圆点 = 估计落点</span></div>
+</div>
+
+<div id="hud"></div>
+<div id="keys" hidden><kbd>T</kbd> 重测误差 · <kbd>A</kbd> 追加校准 · <kbd>G</kbd> 九宫格 · <kbd>H</kbd> 热力图 · <kbd>R</kbd> 原始点 · <kbd>V</kbd> 预览 · <kbd>S</kbd> 保存数据 · <kbd>C</kbd> 重新校准</div>
+<div id="toast" hidden></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
