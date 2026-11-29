@@ -46,6 +46,15 @@ can be replaced through the `messages` option.
 Pressing S in the demo saves the session's numeric log to `data/`. That folder is not part of
 the repository.
 
+If the camera preview works but the console reports `kGpuService`,
+`emscripten_webgl_create_context` or `activeTexture` errors, open
+`chrome://settings/system`, enable "Use graphics acceleration when available", and
+restart Chrome. If it still fails, check WebGL / WebGL2 in `chrome://gpu`.
+This MediaPipe version needs WebGL for input image processing even with CPU inference.
+The kit explicitly uses a fresh DOM canvas for each delegate, avoiding an unavailable
+offscreen WebGL path. Missing WebGL 2 rejects initialization; a runtime detection
+failure stops processing and releases the camera, with the message in `status.error`.
+
 ## API
 
 ### `GazeTracker.create(options)` → `Promise<GazeTracker>`
@@ -80,7 +89,8 @@ If the user presses Esc while `calibrate()`, `validate()` or `topUp()` is runnin
 rejects with `Cancelled` (exported from `GazeKit/index.js`).
 
 Read-only properties: `calibrated`, `status` (`face`, `distanceCm`, `fps`, `camera`,
-`videoWidth`, `videoHeight`), and `video` (the camera's `<video>` element, usable for a preview).
+`videoWidth`, `videoHeight`, `error`), and `video` (the camera's `<video>` element, usable for a preview).
+`status.error` is `null` normally and contains the error message after a runtime failure.
 
 ### Events
 
@@ -154,6 +164,7 @@ during a left wink and to about 17% during a right wink. Other people may need d
 
 ```
 node GazeKit/test/Math.test.mjs             # checks the model, lag estimate and blink detection on a simulated face
+node --experimental-vm-modules GazeKit/test/Runtime.test.mjs  # checks graphics/camera failures and cleanup with mocked APIs
 node GazeKit/test/Replay.mjs data/*.json    # re-scores recorded sessions with the current model
 ```
 

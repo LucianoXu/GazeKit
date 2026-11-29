@@ -32,6 +32,10 @@
 
 或者手动运行 `python3 Server.py 8792`，再打开 `http://localhost:8792/`。只需要 Python 3 和 Chrome，没有其他依赖。演示里按 S 会把本次会话的数值记录存到 `data/`；这个目录不进仓库。
 
+如果摄像头有画面，但控制台出现 `kGpuService`、`emscripten_webgl_create_context` 或 `activeTexture` 错误，说明图形处理没有正常运行。请在 Chrome 地址栏打开 `chrome://settings/system`，开启「使用图形加速功能（如果可用）」，重新启动 Chrome 后再打开演示。若仍然失败，打开 `chrome://gpu` 检查 WebGL / WebGL2 的状态。此版本的 MediaPipe 即使使用 CPU 推理，也需要 WebGL 处理输入图像。
+
+套件使用独立的普通网页画布运行模型，避免自动选择不可用的离屏 WebGL 路径。没有可用的 WebGL 2 时，启动会直接失败；运行中检测报错时，套件会停止处理并释放摄像头，具体错误可从 `status.error` 读取，演示页面也会显示原因。
+
 ## 接口
 
 ### `GazeTracker.create(options)` → `Promise<GazeTracker>`
@@ -63,7 +67,7 @@
 
 `calibrate()`、`validate()`、`topUp()` 运行时用户按 Esc，Promise 以 `Cancelled` 拒绝（可从 `GazeKit/index.js` 导入）。
 
-只读属性：`calibrated`、`status`（`face`、`distanceCm`、`fps`、`camera`、`videoWidth`、`videoHeight`）、`video`（摄像头的 `<video>` 元素，可用来画预览）。
+只读属性：`calibrated`、`status`（`face`、`distanceCm`、`fps`、`camera`、`videoWidth`、`videoHeight`、`error`；`error` 正常时为 `null`，运行失败时为错误字符串）、`video`（摄像头的 `<video>` 元素，可用来画预览）。
 
 ### 事件
 
@@ -121,6 +125,7 @@
 
 ```
 node GazeKit/test/Math.test.mjs             # 用模拟的人脸检查模型、延迟估计和眨眼检测
+node --experimental-vm-modules GazeKit/test/Runtime.test.mjs  # 模拟 WebGL、模型和摄像头故障，检查失败处理与资源释放
 node GazeKit/test/Replay.mjs data/*.json    # 用录下的真实会话给当前模型重新打分
 ```
 

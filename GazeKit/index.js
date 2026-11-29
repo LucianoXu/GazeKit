@@ -44,8 +44,13 @@ export class GazeTracker {
   // camera permission the error's name is 'NotAllowedError').
   static async create(options = {}) {
     const tracker = new GazeTracker(options);
-    await tracker.start();
-    return tracker;
+    try {
+      await tracker.start();
+      return tracker;
+    } catch (e) {
+      tracker.stop();
+      throw e;
+    }
   }
 
   constructor(options = {}) {
@@ -56,6 +61,7 @@ export class GazeTracker {
     this.samples = []; this.nextGroup = 0; this.model = null; this.filter = null;
     this.blink = new BlinkDetector(); this.blinks = []; this.validations = []; this.trace = [];
     this.faceOk = false; this.distanceCm = NaN; this.fps = 0; this.camera = ''; this.frames = 0;
+    this.error = null;
     this.sink = null;          // set by the stage while it wants frames
     this.gaze = null; this.running = false;
     this.stage = new Stage(this, { messages: this.options.messages, fullscreen: this.options.fullscreen });
@@ -73,7 +79,8 @@ export class GazeTracker {
 
   get status() {
     return { face: this.faceOk, distanceCm: this.distanceCm, fps: this.fps, camera: this.camera,
-      videoWidth: this.video.videoWidth, videoHeight: this.video.videoHeight, calibrated: this.calibrated };
+      videoWidth: this.video.videoWidth, videoHeight: this.video.videoHeight, calibrated: this.calibrated,
+      error: this.error };
   }
 
   setScreenDiagonal(inches) { this.options.screenDiagonalInches = inches; }
@@ -192,23 +199,39 @@ export class GazeTracker {
     for (const track of this.video.srcObject?.getTracks() || []) track.stop();
     clearInterval(this.fpsTimer);
     this.video.remove();
-    if (this.landmarker) this.landmarker.close();
+    if (this.landmarker) {
+      const landmarker = this.landmarker;
+      this.landmarker = null;
+      try { landmarker.close(); } catch (e) { console.warn('GazeKit: model cleanup failed', e); }
+    }
   }
 
   // ----- internals -----
 
   async start() {
     const loadModel = async () => {
+      // This runtime uploads video through WebGL even with CPU inference. Use a DOM
+      // canvas explicitly: an available OffscreenCanvas API does not guarantee a
+      // working offscreen WebGL context. Give each delegate its own fresh canvas.
+      const makeCanvas = () => {
+        const canvas = document.createElement('canvas');
+        const gl = canvas.getContext('webgl2', { antialias: false });
+        if (!gl || gl.isContextLost()) throw new Error('GazeKit: WebGL 2 is unavailable; enable graphics acceleration in Chrome settings and restart Chrome.');
+        return canvas;
+      };
+      const canvas = makeCanvas();
       const files = await FilesetResolver.forVisionTasks(this.options.assets + 'wasm');
-      const make = (delegate) => FaceLandmarker.createFromOptions(files, {
+      const make = (delegate, canvas) => FaceLandmarker.createFromOptions(files, {
+        canvas,
         baseOptions: { modelAssetPath: this.options.assets + 'face_landmarker.task', delegate },
         runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true,
       });
-      try { this.landmarker = await make('GPU'); } catch (e) { console.warn('GazeKit: GPU delegate failed, using CPU', e); this.landmarker = await make('CPU'); }
+      try { this.landmarker = await make('GPU', canvas); } catch (e) { console.warn('GazeKit: GPU delegate failed, using CPU', e); this.landmarker = await make('CPU', makeCanvas()); }
     };
     const openCamera = async () => {
       const want = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
       let stream = await navigator.mediaDevices.getUserMedia({ video: want, audio: false });
+      this.video.srcObject = stream;  // retain ownership if device enumeration or playback fails
       const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
       const preferred = this.options.camera && cams.find((d) => this.options.camera.test(d.label));
       const track = stream.getVideoTracks()[0];
@@ -221,7 +244,9 @@ export class GazeTracker {
       this.video.srcObject = stream;
       await this.video.play();
     };
-    await Promise.all([loadModel(), openCamera()]);
+    // Fail before opening the camera if graphics/model initialization is unavailable.
+    await loadModel();
+    await openCamera();
     this.running = true;
     this.fpsTimer = setInterval(() => { this.fps = this.frames * 2; this.frames = 0; }, 500);
     this.nextVideoFrame();
@@ -264,7 +289,14 @@ export class GazeTracker {
     if (this.video.readyState >= 2) {
       const ts = performance.now();
       let res = null;
-      try { res = this.landmarker.detectForVideo(this.video, ts); } catch (e) { console.error(e); }
+      try { res = this.landmarker.detectForVideo(this.video, ts); } catch (e) {
+        this.error = e.message || String(e);
+        this.faceOk = false;
+        this.fps = 0;
+        this.stop();
+        console.error('GazeKit: face tracking stopped', e);
+        return;
+      }
       this.handle(res, ts / 1000);
     }
     this.nextVideoFrame();

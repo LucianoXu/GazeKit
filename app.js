@@ -35,6 +35,14 @@ function setStatus(text, warn = false) {
   $('status').classList.toggle('warn', warn);
 }
 
+function errorMessage(error) {
+  const message = error.message || String(error);
+  if (/webgl|kGpuService|activeTexture|graphics acceleration/i.test(message)) {
+    return 'WebGL 图形处理不可用。请在 Chrome「设置 → 系统」开启「使用图形加速功能（如果可用）」，重新启动 Chrome 后再试。';
+  }
+  return message;
+}
+
 let toastTimer = 0;
 function toast(text) {
   $('toast').textContent = text; $('toast').hidden = false;
@@ -59,7 +67,7 @@ async function init() {
     S.tracker = await GazeTracker.create({ traceSeconds: 90 });
   } catch (e) {
     console.error(e);
-    setStatus(e.name === 'NotAllowedError' ? '摄像头权限被拒绝：请在浏览器地址栏允许摄像头后刷新。' : '启动失败：' + e.message, true);
+    setStatus(e.name === 'NotAllowedError' ? '摄像头权限被拒绝：请在浏览器地址栏允许摄像头后刷新。' : '启动失败：' + errorMessage(e), true);
     return;
   }
   S.tracker.on('frame', onFrame).on('blink', onBlink);
@@ -267,6 +275,13 @@ requestAnimationFrame(render);
 setInterval(() => {
   if (!S.tracker) return;
   const st = S.tracker.status;
+  if (st.error) {
+    show('idle');
+    $('start').disabled = true;
+    $('hud').textContent = '';
+    setStatus('人脸检测已停止：' + errorMessage(st.error), true);
+    return;
+  }
   if (S.state === 'idle') {
     $('start').disabled = !st.face;
     const onBuiltin = !window.screen.isExtended || Math.abs(screen.width / screen.height - 1.547) < 0.03;
